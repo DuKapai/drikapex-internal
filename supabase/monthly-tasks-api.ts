@@ -5,6 +5,7 @@ import { normalizeTaskGroup } from "../lib/monthly-task-groups";
 export type MonthlyTask = {
   id: number;
   report_month: string;
+  carried_from_month: string | null;
   title: string;
   group_name: string;
   priority: string | null;
@@ -20,13 +21,17 @@ export type MonthlyTask = {
 export type MonthlyTaskInput = Pick<MonthlyTask, "report_month" | "title" | "group_name" | "priority" | "assignee_id" | "status" | "work_date" | "note">;
 export type MonthlyTaskField = "title" | "group_name" | "priority" | "status" | "work_date" | "note";
 export type TaskPerson = { id: string; display_name: string | null; username: string | null };
-export type MonthlyTaskLoad = { rows: MonthlyTask[]; teamAssignmentsAvailable: boolean };
+export type MonthlyTaskLoad = { rows: MonthlyTask[]; teamAssignmentsAvailable: boolean; rolloverAvailable: boolean };
 export type MonthlyTaskLockStatus = { locked: boolean; can_manage: boolean; past_month: boolean };
 
 function failure(error: unknown): Error {
   if (typeof error === "object" && error !== null && "message" in error &&
     error.message === "This report month is locked") {
     return new Error("Tháng báo cáo đã bị khóa. Owner cần mở khóa trước khi sửa.");
+  }
+  if (typeof error === "object" && error !== null && "message" in error &&
+    error.message === "Approved or paid task assignments cannot be changed") {
+    return new Error("Task trả phí đã duyệt hoặc thanh toán. Owner cần mở lại task trước khi sửa người phụ trách.");
   }
   return new Error(getSafeErrorMessage(error));
 }
@@ -61,12 +66,24 @@ export async function loadMonthlyTasks(month: string): Promise<MonthlyTaskLoad> 
   const rows: MonthlyTask[] = [];
   const pageSize = 1000;
   let teamAssignmentsAvailable = true;
+  let rolloverAvailable = true;
   for (let offset = 0; ; offset += pageSize) {
     const client = getSupabaseClient();
-    const { data, error } = await client.from("monthly_tasks")
-      .select("id,report_month,title,group_name,priority,assignee_id,source_assignee,status,work_date,note,source_key")
-      .eq("report_month", `${month}-01`).order("work_date", { ascending: true, nullsFirst: false })
-      .order("id").range(offset, offset + pageSize - 1);
+    const fetchTasks = (withRollover: boolean) => {
+      let query = client.from("monthly_tasks")
+        .select("*")
+        .eq("report_month", `${month}-01`);
+      if (withRollover) query = query.order("carried_from_month", { ascending: true, nullsFirst: false });
+      return query.order("work_date", { ascending: true, nullsFirst: false })
+        .order("id").range(offset, offset + pageSize - 1);
+    };
+    let result = await fetchTasks(rolloverAvailable);
+    if (rolloverAvailable && result.error?.code === "42703" &&
+      result.error.message.includes("carried_from_month")) {
+      rolloverAvailable = false;
+      result = await fetchTasks(false);
+    }
+    const { data, error } = result;
     if (error) throw failure(error);
     if (teamAssignmentsAvailable && !data.length) {
       const { error: schemaError } = await client.from("monthly_task_assignees")
@@ -97,11 +114,13 @@ export async function loadMonthlyTasks(month: string): Promise<MonthlyTaskLoad> 
       }
       rows.push(...data.map((row) => ({
         ...row,
+        carried_from_month: "carried_from_month" in row && typeof row.carried_from_month === "string"
+          ? row.carried_from_month : null,
         assignee_ids: assignmentsByTask.get(row.id) ??
           (row.assignee_id ? [row.assignee_id] : []),
       })));
     }
-    if (data.length < pageSize) return { rows, teamAssignmentsAvailable };
+    if (data.length < pageSize) return { rows, teamAssignmentsAvailable, rolloverAvailable };
   }
 }
 

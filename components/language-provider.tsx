@@ -535,7 +535,6 @@ const translations: Record<string, string> = {
   "Employee ID": "Mã nhân sự",
   "No role assigned": "Chưa được gán vai trò",
   "This module manages database metadata only. It does not upload or expose document files.": "Phân hệ này chỉ quản lý thông tin văn bản trong cơ sở dữ liệu, không tải lên hoặc cung cấp tệp.",
-  "Read status is saved per authenticated user in notification_reads.": "Trạng thái đã đọc được lưu riêng cho từng tài khoản trong notification_reads.",
   "Writes are also enforced by the database RLS policies; interface permissions are not a security boundary.": "Các thao tác ghi cũng được kiểm soát bởi chính sách RLS; quyền hiển thị trên giao diện không thay thế bảo mật cơ sở dữ liệu.",
   "This view does not create audit records. Do not write trusted audit events from the browser client.": "Mục này không tạo bản ghi kiểm toán. Không ghi sự kiện kiểm toán tin cậy từ trình duyệt.",
   "A required Supabase table or API is unavailable. Check the existing database schema and API setup.": "Không tìm thấy bảng hoặc API Supabase cần thiết. Hãy kiểm tra schema cơ sở dữ liệu và cấu hình API.",

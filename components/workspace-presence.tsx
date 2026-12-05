@@ -8,6 +8,7 @@ import {
   readPublicSupabaseConfig,
 } from "@/supabase/config";
 import { getEffectivePermissions } from "@/supabase/permissions-api";
+import { describeDevice } from "@/lib/device-info";
 import { leaveWorkspacePresence, touchWorkspacePresence, type OnlineWorkspaceMember } from "@/supabase/workspace-presence-api";
 
 type Presence = { onlineMembers: OnlineWorkspaceMember[]; available: boolean; error: string | null };
@@ -34,12 +35,13 @@ export function WorkspacePresenceProvider({ children }: { children: ReactNode })
     let active = true;
     let pending = false;
     let clientId: string | null = null;
+    let device: string | null = null;
     let timer: number | null = null;
     async function sync() {
       if (!clientId || pending || document.visibilityState !== "visible") return;
       pending = true;
       try {
-        const onlineMembers = await touchWorkspacePresence(clientId);
+        const onlineMembers = await touchWorkspacePresence(clientId, device);
         if (active) setPresence({ onlineMembers, available: true, error: null });
       } catch {
         if (active) setPresence({ onlineMembers: [], available: false, error: "Không thể cập nhật trạng thái trực tuyến." });
@@ -63,6 +65,8 @@ export function WorkspacePresenceProvider({ children }: { children: ReactNode })
           return;
         }
       }
+      if (!active) return;
+      device = await describeDevice();
       if (!active) return;
       clientId = crypto.randomUUID();
       void sync();

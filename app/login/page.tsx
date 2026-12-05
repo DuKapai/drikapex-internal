@@ -18,6 +18,8 @@ import {
 import { loadWorkspaceIdentity } from "@/supabase/workspace-api";
 import { isSupabaseRlsReady } from "@/supabase/config";
 import { getSafeErrorMessage } from "@/supabase/errors";
+import { logAuthEvent } from "@/supabase/audit-api";
+import { describeDevice } from "@/lib/device-info";
 import {
   getCurrentSession,
   signInWithPassword,
@@ -170,6 +172,7 @@ export default function LoginPage() {
         return;
       }
       if (data.user) {
+        void describeDevice().then((device) => logAuthEvent("LOGIN", device));
         await routeUser(data.user.id);
       } else {
         setMessage("Supabase did not return an authenticated user.");

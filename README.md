@@ -3,6 +3,8 @@
 DRIKAPEX INTERNAL is a static Next.js application with a group website at `/`,
 an administration dashboard at `/dashboard/` and a virtual office at `/office/`.
 Supabase Auth and database roles determine the user's destination after login.
+The office floor starts inactive after a reload; select **Open virtual office**
+to load the 3D scene. Other office pages remain available without opening it.
 
 ## Stack
 
@@ -119,6 +121,105 @@ Owner approval. Account creation uses the protected `create-account` Edge
 Function; direct account deletion is reserved for Owner. Password recovery uses
 the owner-assisted PIN flow below. Existing users need a `profiles` row and
 a role assignment to appear in Accounts and sign in.
+
+### Monthly task rollover
+
+The automatic rollover requires
+[`supabase/monthly-task-rollover.sql`](./supabase/monthly-task-rollover.sql);
+without it, existing tasks remain visible with a warning.
+Review the affected tasks and back up the database before applying it, after
+the monthly-task lock migration and before deploying the frontend. The migration
+requires `pg_cron`; failure to install or schedule it aborts the transaction.
+
+The hourly job moves tasks with status `Đang thực hiện` from unlocked past
+months into the current month in the `Asia/Ho_Chi_Minh` time zone. It updates
+the original task rather than making a copy, keeps its assignees and work date,
+and shows its previous report month in the UI. Locked months are not changed.
+Monitor the named cron job for failures; installation alone does not run it
+immediately.
+
+### Priced tasks
+
+The **Nhiệm vụ định giá** menu requires
+[`supabase/priced-tasks.sql`](./supabase/priced-tasks.sql) after the monthly
+task teams, groups, locks, people and permission migrations. Test the migration
+on an isolated copy and back up the project before applying it to production.
+Apply [`supabase/priced-task-image-uploads.sql`](./supabase/priced-task-image-uploads.sql)
+afterward to enable image uploads by all active members.
+Apply [`supabase/priced-task-reconciliation.sql`](./supabase/priced-task-reconciliation.sql)
+after that and the rollover migration, before deploying the updated frontend.
+Apply [`supabase/priced-task-assignment.sql`](./supabase/priced-task-assignment.sql)
+after reconciliation to enable the Owner's per-person assignment controls.
+Finally, apply [`supabase/priced-task-single-price.sql`](./supabase/priced-task-single-price.sql)
+before deploying the current frontend. Back up first and test on an isolated
+copy. Refresh older clients after deployment: their pricing RPCs are revoked.
+Do not reapply earlier priced-task migrations afterward without reapplying the
+single-price migration.
+Then apply [`supabase/priced-task-manual-transfer.sql`](./supabase/priced-task-manual-transfer.sql):
+Minecraft/Pikamc monthly tasks no longer enter pricing automatically. The Owner
+uses **Chuyển định giá** on a monthly task (with confirmation) and **Hủy định giá**
+to undo it while the task is still open; the monthly task shows a note that it
+is priced separately. Existing priced records are not changed. Reapplying
+`priced-tasks.sql` restores automatic transfer, so reapply this migration after it.
+The migration creates private image storage and access policies as well as task
+tables and imports the Figma snapshot. It skips locked report months when
+importing existing Minecraft/Pikamc tasks. Completed tasks in earlier unlocked
+months are marked paid with an unknown payment date; source images and unknown
+historical timestamps are not invented.
+
+All active members can view tasks; employees can claim or release an open task.
+The Owner can assign or remove personnel on open tasks instead. Assignment is
+immediate: its timestamp is recorded as the receipt time, and an employee can
+still release the task. The first claim or assignment on a standalone task
+creates a linked monthly task. The Owner may link
+it to an existing unlocked monthly task before or after it is claimed. On a
+merge, the automatically created monthly task is archived with its assignees
+and task snapshot, then removed from the active monthly list; its assignees are
+carried to the chosen task. The Owner can inspect the merge history. Linking
+refuses to replace an existing priced record containing details. All active
+members can upload or replace description and result images on any task,
+including approved or paid tasks; images are private, and concurrent changes
+to the same image must be retried. The Owner controls prices, approvals and payments. Approved
+or paid assignments cannot be changed until an approved task is reopened;
+paid tasks cannot be reopened automatically. Monthly tasks from other groups
+can be marked as paid work by the Owner.
+The sticky filter bar searches task text and assignees without requiring
+Vietnamese accents and combines status, type, assignee and pricing filters.
+Tasks being edited or linked remain visible even if they no longer match.
+The Figma page also includes standalone tasks created directly; tasks whose
+monthly records were automatically created by claiming or assignment remain there. The
+monthly page includes every linked task. Linked Figma tasks appear on both
+pages as the same record; page counts therefore may overlap. Standalone tasks created on the first page
+retain their origin there after being linked to a monthly task.
+The in-page guide explains the two views, shared NV code and payment workflow.
+The manual connection control is for a matching monthly task already entered;
+the selected monthly task supplies the name and creation date. If an automatic
+monthly task is merged, its snapshot and assignees are kept in merge history.
+
+Each active priced record has a stable `NV-<id>` code shown on both linked
+views. Copy it into external Excel and Figma manually: neither source is
+automatically synchronized. Similar titles produce suggestions, not proof of
+duplication; only the Owner decides whether to link. The existing link/merge
+procedure refuses to replace a priced record that already has details, so
+duplicate records with existing financial data require manual reconciliation.
+The monthly view filters by the linked task's report month and work date, not
+the pricing task creation date. Rollover moves the existing linked task and
+does not create another price or payment; locked months are not moved.
+
+Each task has one price controlled by the Owner; approval and payment use that
+price. A paid price can only be edited after explicit confirmation; its payment
+date and status stay unchanged and price changes are recorded in
+`priced_task_price_history`. On migration, an existing final amount takes
+precedence over a legacy single price to preserve payment records. A genuine
+legacy price range remains unpriced, with its old range visible for the Owner
+to resolve; no value is guessed. Unknown prices are excluded from sums and
+their counts are displayed. The summary
+counts each active record once, not once per tab; it does not deduplicate
+separately created records or include salaries, other expenses or revenue.
+Paid totals reflect current task prices, so they are not a cash ledger after
+the Owner edits a paid price; the original recorded payment amount, when known,
+remains in the legacy `final_amount` column, and subsequent changes are audited.
+Rollover installation alone does not establish that the scheduled job runs.
 
 ### Owner-assisted PIN password recovery
 
@@ -308,6 +409,10 @@ ADMIN/MANAGER accounts can see all tasks, assign them to
 active profiles, edit and delete them. The work list loads from Supabase for
 the selected report month. An empty employee view does not imply the month
 has no tasks; managers can check assignments for that month.
+Tasks are displayed in compact grouped tables; use “Xem / sửa” to open one
+task's existing field and assignee controls. Pending edits must be saved or
+cancelled before switching details. Report section headings stick in order
+while scrolling, with the next section pushing the preceding heading away.
 Tasks support multiple assignees; when
 an employee selects a colleague, their own account is kept in the team. Role
 ID `1` (Owner) can assign work without being included. The controls are enforced by the separate

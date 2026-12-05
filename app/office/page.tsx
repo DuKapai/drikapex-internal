@@ -10,6 +10,10 @@ import WorkspaceModule, {
   type WorkspaceModuleId,
 } from "@/components/workspace-module";
 import MonthlyTasks from "@/components/monthly-tasks";
+import PricedTasks from "@/components/priced-tasks";
+import NavIcon, { type NavIconName } from "@/components/nav-icon";
+import { ConfirmHost, confirmAction } from "@/components/confirm-dialog";
+import NotificationCenter, { useNotifications, type TaskFocus } from "@/components/notifications";
 import PersonalProfilePage from "@/components/personal-profile";
 import { useWorkspacePresence } from "@/components/workspace-presence";
 import {
@@ -41,17 +45,18 @@ const VirtualOffice = dynamic(
   },
 );
 
-type OfficeView = "floor" | "monthly-tasks" | "profile" | WorkspaceModuleId;
+type OfficeModuleId = WorkspaceModuleId | "notifications";
+type OfficeView = "floor" | "monthly-tasks" | "priced-tasks" | "profile" | OfficeModuleId;
 
 const officeModules: {
-  id: WorkspaceModuleId;
+  id: OfficeModuleId;
   label: string;
-  icon: string;
+  icon: NavIconName;
   permission: string;
   capability: string;
 }[] = [
-  { id: "documents", label: "Documents", icon: "▤", permission: "menu.documents.view", capability: "documents.view" },
-  { id: "notifications", label: "Updates", icon: "◌", permission: "menu.notifications.view", capability: "notifications.view" },
+  { id: "documents", label: "Documents", icon: "documents", permission: "menu.documents.view", capability: "documents.view" },
+  { id: "notifications", label: "Notifications", icon: "notifications", permission: "menu.notifications.view", capability: "notifications.view" },
 ];
 
 export default function OfficePage() {
@@ -66,12 +71,28 @@ export default function OfficePage() {
   const [isOwner, setIsOwner] = useState(false);
   const [members, setMembers] = useState<OfficeMember[]>([]);
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [membersLoaded, setMembersLoaded] = useState(false);
   const [view, setView] = useState<OfficeView>("floor");
+  const [officeOpened, setOfficeOpened] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [monthlyOpened, setMonthlyOpened] = useState(false);
+  const [pricedOpened, setPricedOpened] = useState(false);
   const [monthlyDirty, setMonthlyDirty] = useState(false);
+  const [pricedDirty, setPricedDirty] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [taskFocus, setTaskFocus] = useState<TaskFocus | null>(null);
+  const feed = useNotifications(ready ? userId : "");
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 780px)");
+    const sync = () => { setIsMobile(query.matches); if (!query.matches) setMobileMenuOpen(false); };
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -127,12 +148,6 @@ export default function OfficePage() {
         const canSeeOffice = access.permissions.includes("menu.office.floor.view") &&
           access.permissions.includes("office.view");
         setView(canSeeOffice ? "floor" : "profile");
-        if (canSeeOffice && access.permissions.includes("personnel.view")) {
-          const result = await loadOfficeMembers();
-          if (!active) return;
-          setMembers(result.data ?? []);
-          setMemberError(result.error);
-        }
         setReady(true);
       } catch (cause) {
         if (active) setError(getSafeErrorMessage(cause));
@@ -144,6 +159,22 @@ export default function OfficePage() {
       unsubscribe?.();
     };
   }, [config, rlsReady, router]);
+
+  useEffect(() => {
+    if (!ready || !officeOpened || !permissions.includes("personnel.view")) return;
+    let active = true;
+    void loadOfficeMembers().then((result) => {
+      if (!active) return;
+      setMembers(result.data ?? []);
+      setMemberError(result.error);
+      setMembersLoaded(true);
+    }).catch((cause: unknown) => {
+      if (!active) return;
+      setMemberError(getSafeErrorMessage(cause));
+      setMembersLoaded(true);
+    });
+    return () => { active = false; };
+  }, [ready, officeOpened, permissions]);
 
   const signOut = useCallback(async () => {
     setError(null);
@@ -194,10 +225,31 @@ export default function OfficePage() {
       permissions.includes("menu.monthly_report.view"));
   const selectedModule =
     view === "floor" ? null : visibleModules.find((item) => item.id === view);
+  const showProfileTab = !permissionControlReady || permissions.includes("menu.profile.view");
+  const goTo = (next: OfficeView) => {
+    if (next === "monthly-tasks") setMonthlyOpened(true);
+    if (next === "priced-tasks") setPricedOpened(true);
+    setView(next);
+    setMobileMenuOpen(false);
+  };
+  const openTask = async (target: Omit<TaskFocus, "nonce">) => {
+    if (monthlyDirty && !await confirmAction({
+      title: "Rời công việc đang sửa?", confirmLabel: "Đi đến công việc", cancelLabel: "Ở lại", tone: "danger",
+      message: "Công việc tháng đang có nội dung chưa lưu. Chuyển đến công việc được giao sẽ bỏ các thay đổi này.",
+    })) return;
+    setTaskFocus({ ...target, nonce: Date.now() });
+    goTo("monthly-tasks");
+  };
 
   return (
-    <div className={`workspace office-workspace${sidebarCollapsed ? " office-workspace--sidebar-collapsed" : ""}`}>
-      <aside className="sidebar" id="office-navigation" hidden={sidebarCollapsed}>
+    <div className={`workspace office-workspace${sidebarCollapsed ? " office-workspace--sidebar-collapsed" : ""}${isMobile ? " office-workspace--mobile" : ""}${mobileMenuOpen ? " office-workspace--menu-open" : ""}`}>
+      {isMobile && mobileMenuOpen && (
+        <button type="button" className="mobile-scrim" aria-label="Đóng menu" onClick={() => setMobileMenuOpen(false)} />
+      )}
+      <aside className="sidebar" id="office-navigation"
+        hidden={isMobile ? false : sidebarCollapsed}
+        inert={isMobile ? !mobileMenuOpen : sidebarCollapsed}
+        onClick={(event) => { if (isMobile && (event.target as HTMLElement).closest(".nav-item")) setMobileMenuOpen(false); }}>
         <Link className="brand" href="/office/" aria-label="Drikapex virtual office">
           <Image
             alt=""
@@ -217,18 +269,27 @@ export default function OfficePage() {
             onClick={() => setView("floor")}
             type="button"
           >
-            <span className="nav-item__icon" aria-hidden="true">◇</span>
+            <span className="nav-item__icon" aria-hidden="true"><NavIcon name="floor" /></span>
             Office floor
           </button>}
           {canSeeMonthlyReport && <button
             aria-current={view === "monthly-tasks" ? "page" : undefined}
             className={`nav-item${view === "monthly-tasks" ? " nav-item--active" : ""}`}
-            onClick={() => { setMonthlyOpened(true); setView("monthly-tasks"); setSidebarCollapsed(true); }}
+            onClick={() => { setMonthlyOpened(true); setView("monthly-tasks"); }}
             type="button"
           >
-            <span className="nav-item__icon" aria-hidden="true">▦</span>
+            <span className="nav-item__icon"             aria-hidden="true"><NavIcon name="monthly" /></span>
             Công việc tháng
           </button>}
+          <button
+            aria-current={view === "priced-tasks" ? "page" : undefined}
+            className={`nav-item${view === "priced-tasks" ? " nav-item--active" : ""}`}
+            onClick={() => { setPricedOpened(true); setView("priced-tasks"); }}
+            type="button"
+          >
+            <span className="nav-item__icon"             aria-hidden="true"><NavIcon name="priced" /></span>
+            Nhiệm vụ định giá
+          </button>
           {(!permissionControlReady || permissions.includes("menu.profile.view")) && (
             <button
               aria-current={view === "profile" ? "page" : undefined}
@@ -236,7 +297,7 @@ export default function OfficePage() {
               onClick={() => setView("profile")}
               type="button"
             >
-              <span className="nav-item__icon" aria-hidden="true">◉</span>
+              <span className="nav-item__icon"               aria-hidden="true"><NavIcon name="profile" /></span>
               Hồ sơ cá nhân
             </button>
           )}
@@ -248,17 +309,18 @@ export default function OfficePage() {
               onClick={() => setView(item.id)}
               type="button"
             >
-              <span className="nav-item__icon" aria-hidden="true">{item.icon}</span>
+              <span className="nav-item__icon" aria-hidden="true"><NavIcon name={item.icon} /></span>
               {item.label}
+              {item.id === "notifications" && feed.unread > 0 && <span className="nav-badge" aria-label={`${feed.unread} thông báo chưa đọc`}>{feed.unread > 99 ? "99+" : feed.unread}</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar__bottom">
           {canAccessDashboard(roles, permissionControlReady) && (
             <Link className="nav-item dashboard-office-link" href="/dashboard/" onClick={(event) => {
-              if (monthlyDirty && !window.confirm("Có nội dung công việc chưa lưu. Rời trang?")) event.preventDefault();
+              if ((monthlyDirty || pricedDirty) && !window.confirm("Có nội dung công việc chưa lưu. Rời trang?")) event.preventDefault();
             }}>
-              <span className="nav-item__icon" aria-hidden="true">⌘</span>
+              <span className="nav-item__icon" aria-hidden="true"><NavIcon name="dashboard" /></span>
               Administration dashboard
             </Link>
           )}
@@ -266,7 +328,7 @@ export default function OfficePage() {
             <span className="profile-chip__avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
             <span className="profile-chip__name">{name}<small>{roles.map((role) => role.code).join(" · ")}</small></span>
             <button aria-label="Sign out" className="profile-chip__action" onClick={() => {
-              if (!monthlyDirty || window.confirm("Có nội dung công việc chưa lưu. Đăng xuất?")) void signOut();
+              if (!(monthlyDirty || pricedDirty) || window.confirm("Có nội dung công việc chưa lưu. Đăng xuất?")) void signOut();
             }} title="Sign out" type="button">↗</button>
           </div>
         </div>
@@ -274,8 +336,12 @@ export default function OfficePage() {
       <main className="main-panel">
         <header className="topbar">
           <div>
-            <button type="button" className="office-sidebar-toggle" aria-controls="office-navigation" aria-expanded={!sidebarCollapsed}
-              aria-label={sidebarCollapsed ? "Mở menu" : "Ẩn menu"} onClick={() => setSidebarCollapsed((value) => !value)}>
+            <Link className="topbar__logo" href="/office/" aria-label="Drikapex virtual office">
+              <Image alt="" height={32} src="/office.png" width={32} />
+            </Link>
+            <button type="button" className="office-sidebar-toggle"             aria-controls="office-navigation" aria-expanded={isMobile ? mobileMenuOpen : !sidebarCollapsed}
+                          aria-label={(isMobile ? !mobileMenuOpen : sidebarCollapsed) ? "Mở menu" : "Ẩn menu"}
+                          onClick={() => isMobile ? setMobileMenuOpen((value) => !value) : setSidebarCollapsed((value) => !value)}>
               ☰
             </button>
             <span className="topbar__kicker">DRIKAPEX HEADQUARTERS</span>
@@ -283,6 +349,8 @@ export default function OfficePage() {
             <span className="topbar__current">
               {view === "monthly-tasks"
                 ? "Công việc tháng"
+                : view === "priced-tasks"
+                  ? "Nhiệm vụ định giá"
                 : view === "profile"
                   ? "Hồ sơ cá nhân"
                   : selectedModule?.label ?? "Virtual office"}
@@ -308,8 +376,15 @@ export default function OfficePage() {
         </header>
         <div className="page-content office-page-content">
           {error && <p className="inline-message" role="alert">{error}</p>}
+          <div className="office-view">
           {view === "floor" && (
-            <section className="page-section">
+            !officeOpened ? (
+              <section className="office-start">
+                <button className="button button--primary" type="button" onClick={() => setOfficeOpened(true)}>
+                  Open virtual office
+                </button>
+              </section>
+            ) : <section className="page-section">
               <div className="page-title-block office-page-title">
                 <span className="eyebrow">YOUR DIGITAL WORKPLACE · FLOOR 01</span>
                 <h1>Welcome, {name}</h1>
@@ -318,7 +393,7 @@ export default function OfficePage() {
                   plan, meet the team and enter the workspaces your role allows.
                 </p>
               </div>
-              <VirtualOffice
+              {!permissions.includes("personnel.view") || membersLoaded ? <VirtualOffice
                 currentUserId={userId}
                 memberError={memberError}
                 members={members}
@@ -329,19 +404,28 @@ export default function OfficePage() {
                   }
                   setView("floor");
                 }}
-              />
+              /> : <div className="office-loading" role="status">Preparing the office floor…</div>}
             </section>
           )}
+          <ConfirmHost />
           {monthlyOpened && (
             <div hidden={view !== "monthly-tasks"}>
-              <MonthlyTasks userId={userId} manager={roles.some((role) => role.id <= 2)} owner={isOwner} onDirtyChange={setMonthlyDirty} />
+              <MonthlyTasks userId={userId} manager={roles.some((role) => role.id <= 2)} owner={isOwner} onDirtyChange={setMonthlyDirty} focus={taskFocus} />
+            </div>
+          )}
+          {pricedOpened && (
+            <div hidden={view !== "priced-tasks"}>
+              <PricedTasks userId={userId} owner={isOwner} onDirtyChange={setPricedDirty} />
             </div>
           )}
           {view === "profile" &&
             (!permissionControlReady || permissions.includes("menu.profile.view")) && (
             <PersonalProfilePage userId={userId} />
           )}
-          {selectedModule && (
+          {selectedModule?.id === "notifications" && (
+            <NotificationCenter feed={feed} canOpenTasks={canSeeMonthlyReport} onOpenTask={(target) => void openTask(target)} />
+          )}
+          {selectedModule && selectedModule.id !== "notifications" && (
             <>
               <button className="text-button office-back-button" onClick={() => setView("floor")} type="button">
                 ← Back to the office floor
@@ -353,12 +437,36 @@ export default function OfficePage() {
               />
             </>
           )}
+          </div>
           <footer className="page-footer">
             <span>DRIKAPEX INTERNAL · VIRTUAL OFFICE</span>
             <span>YOUR ROLE CONTROLS WHAT YOU CAN ACCESS</span>
           </footer>
         </div>
       </main>
+      <nav className="mobile-tabs" aria-label="Điều hướng nhanh">
+        {canSeeOffice && (
+          <button type="button" className={view === "floor" ? "is-active" : ""} aria-current={view === "floor" ? "page" : undefined} onClick={() => goTo("floor")}>
+            <span aria-hidden="true"><NavIcon name="floor" /></span>Văn phòng
+          </button>
+        )}
+        {canSeeMonthlyReport && (
+          <button type="button" className={view === "monthly-tasks" ? "is-active" : ""} aria-current={view === "monthly-tasks" ? "page" : undefined} onClick={() => goTo("monthly-tasks")}>
+            <span aria-hidden="true"><NavIcon name="monthly" /></span>Công việc
+          </button>
+        )}
+        <button type="button" className={view === "priced-tasks" ? "is-active" : ""} aria-current={view === "priced-tasks" ? "page" : undefined} onClick={() => goTo("priced-tasks")}>
+          <span aria-hidden="true"><NavIcon name="priced" /></span>Định giá
+        </button>
+        {showProfileTab && (
+          <button type="button" className={view === "profile" ? "is-active" : ""} aria-current={view === "profile" ? "page" : undefined} onClick={() => goTo("profile")}>
+            <span aria-hidden="true"><NavIcon name="profile" /></span>Hồ sơ
+          </button>
+        )}
+        <button type="button" className={mobileMenuOpen ? "is-active" : ""} aria-expanded={mobileMenuOpen} aria-controls="office-navigation" onClick={() => setMobileMenuOpen((value) => !value)}>
+          <span aria-hidden="true"><NavIcon name="more" /></span>Thêm{feed.unread > 0 && <span className="nav-badge nav-badge--tab" aria-label={`${feed.unread} thông báo chưa đọc`}>{feed.unread > 99 ? "99+" : feed.unread}</span>}
+        </button>
+      </nav>
     </div>
   );
 }

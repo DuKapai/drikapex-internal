@@ -27,7 +27,7 @@ function dateLabel(value: string, kind: PickerKind): string {
   return kind === "month" ? `${month}/${year}` : `${day}/${month}/${year}${time ? ` ${time}` : ""}`;
 }
 
-export default function DatePicker({ kind, label, value, defaultValue = "", onChange, name, disabled = false }: {
+export default function DatePicker({ kind, label, value, defaultValue = "", onChange, name, disabled = false, clearable = false }: {
   kind: PickerKind;
   label: string;
   value?: string;
@@ -35,6 +35,7 @@ export default function DatePicker({ kind, label, value, defaultValue = "", onCh
   onChange?: (value: string) => void;
   name?: string;
   disabled?: boolean;
+  clearable?: boolean;
 }) {
   const [internalValue, setInternalValue] = useState(defaultValue);
   const selectedValue = value ?? internalValue;
@@ -108,7 +109,12 @@ export default function DatePicker({ kind, label, value, defaultValue = "", onCh
     <button className="date-picker__trigger" type="button" aria-label={`${label}: ${dateLabel(selectedValue, kind)}`} disabled={disabled} onClick={openPicker}>
       <span>{dateLabel(selectedValue, kind)}</span><span className="date-picker__trigger-icon" aria-hidden="true">▦</span>
     </button>
-    <dialog className="date-picker__dialog" ref={dialogRef} aria-labelledby={titleId}>
+    <dialog className="date-picker__dialog" ref={dialogRef} aria-labelledby={titleId} onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dialogRef.current?.close();
+      }
+    }}>
       <div className="date-picker__heading">
         <div><span className="date-picker__eyebrow">LỊCH LÀM VIỆC</span><h2 id={titleId}>{label}</h2></div>
         <button type="button" className="date-picker__close" aria-label="Đóng lịch" onClick={() => dialogRef.current?.close()}>×</button>
@@ -139,9 +145,9 @@ export default function DatePicker({ kind, label, value, defaultValue = "", onCh
         <label>Phút<input aria-label="Phút" type="number" min="0" max="59" value={minute} onChange={(event) => setMinute(event.target.value)} /></label>
       </div>}
       {error && <p className="date-picker__error" role="alert">{error}</p>}
-      {clearRequested && <p className="date-picker__clear-notice" role="status">Ngày sẽ được xóa khi bạn bấm Áp dụng.</p>}
+      {clearRequested && <p className="date-picker__clear-notice" role="status">{kind === "month" ? "Tháng" : "Ngày"} sẽ được xóa khi bạn bấm Áp dụng.</p>}
       <div className="date-picker__actions">
-        {kind !== "month" && <button type="button" onClick={() => { setDraftDate(""); setClearRequested(true); setError(""); }}>Xóa ngày</button>}
+        {(kind !== "month" || clearable) && <button type="button" onClick={() => { setDraftDate(""); setClearRequested(true); setError(""); }}>Xóa {kind === "month" ? "tháng" : "ngày"}</button>}
         <button type="button" onClick={() => { const now = new Date(); setView({ year: now.getFullYear(), month: now.getMonth() }); setDraftDate(kind === "month" ? today.slice(0, 7) : today); setClearRequested(false); setError(""); }}>{kind === "month" ? "Tháng này" : "Hôm nay"}</button>
         <button type="button" className="date-picker__apply" onClick={confirm}>Áp dụng</button>
       </div>

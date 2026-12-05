@@ -1,10 +1,15 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { LanguageProvider } from "@/components/language-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { WorkDeviceGate } from "@/components/work-device-gate";
 import { WorkspacePresenceProvider } from "@/components/workspace-presence";
 import Script from "next/script";
 import "./globals.css";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export const metadata: Metadata = {
   title: "DRIKAPEX Internal",
@@ -27,7 +32,7 @@ export default function RootLayout({
           {`document.documentElement.dataset.theme = localStorage.getItem("drikapex-theme") === "dark" ? "dark" : "light";`}
         </Script>
         <LanguageProvider>
-          <WorkDeviceGate><WorkspacePresenceProvider>{children}</WorkspacePresenceProvider></WorkDeviceGate>
+          <WorkspacePresenceProvider>{children}</WorkspacePresenceProvider>
           <ThemeToggle />
         </LanguageProvider>
       </body>

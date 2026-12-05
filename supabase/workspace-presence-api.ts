@@ -8,10 +8,13 @@ export type OnlineWorkspaceMember = {
   avatar_url: string | null;
 };
 
-export async function touchWorkspacePresence(clientId: string): Promise<OnlineWorkspaceMember[]> {
-  const { data, error } = await getSupabaseClient().rpc("touch_workspace_presence", {
-    p_client_id: clientId,
-  });
+export async function touchWorkspacePresence(clientId: string, device: string | null = null): Promise<OnlineWorkspaceMember[]> {
+  const client = getSupabaseClient();
+  let { data, error } = await client.rpc("touch_workspace_presence", { p_client_id: clientId, p_device: device });
+  // Older databases only have the single-argument function.
+  if (error && (error.code === "PGRST202" || error.code === "42883")) {
+    ({ data, error } = await client.rpc("touch_workspace_presence", { p_client_id: clientId }));
+  }
   if (error) throw new Error(getSafeErrorMessage(error));
   if (!Array.isArray(data) || !data.every((row) =>
     typeof row === "object" && row !== null && typeof row.user_id === "string" &&

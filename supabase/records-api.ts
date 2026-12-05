@@ -21,14 +21,6 @@ type DocumentValues = {
   updated_at: string;
 };
 
-type NotificationValues = {
-  title: string;
-  content: string;
-  priority: string;
-  expires_at: string | null;
-  updated_at: string;
-};
-
 export function saveEmployeeRecord(id: number | null, values: EmployeeValues) {
   const client = getSupabaseClient();
   return id === null
@@ -75,44 +67,6 @@ export function saveDocumentRecord(
 export function deleteDocumentRecord(id: number) {
   return getSupabaseClient()
     .from("documents")
-    .delete()
-    .eq("id", id)
-    .select("id")
-    .maybeSingle();
-}
-
-export function saveNotificationRecord(
-  id: number | null,
-  userId: string,
-  values: NotificationValues,
-) {
-  const client = getSupabaseClient();
-  return id === null
-    ? client
-        .from("notifications")
-        .insert({ ...values, created_by: userId })
-        .select("id")
-        .maybeSingle()
-    : client
-        .from("notifications")
-        .update(values)
-        .eq("id", id)
-        .select("id")
-        .maybeSingle();
-}
-
-export function markNotificationRead(notificationId: number, userId: string) {
-  return getSupabaseClient()
-    .from("notification_reads")
-    .upsert(
-      { notification_id: notificationId, user_id: userId },
-      { onConflict: "notification_id,user_id", ignoreDuplicates: true },
-    );
-}
-
-export function deleteNotificationRecord(id: number) {
-  return getSupabaseClient()
-    .from("notifications")
     .delete()
     .eq("id", id)
     .select("id")
