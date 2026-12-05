@@ -14,7 +14,7 @@ describe("monthly task summaries", () => {
 
   describe("monthly task filters", () => {
     const task: MonthlyTask = {
-      id: 1, report_month: "2026-03-01", title: "Lập báo cáo", priority: "1",
+      id: 1, report_month: "2026-03-01", carried_from_month: null, title: "Lập báo cáo", priority: "1",
       group_name: "CÔNG VIỆC CHUNG",
       assignee_id: "one", assignee_ids: ["one", "two"], source_assignee: null,
       status: "Đang thực hiện", work_date: "2026-03-14", note: "Gửi khách hàng", source_key: null,

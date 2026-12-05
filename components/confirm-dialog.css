@@ -1,0 +1,36 @@
+.confirm {
+  width: min(460px, calc(100vw - 32px)); max-width: none; padding: 22px;
+  border: 1px solid var(--line); border-radius: 14px; color: var(--ink);
+  background: var(--surface); box-shadow: 0 24px 70px rgb(0 0 0 / 34%);
+}
+.confirm[open] { animation: confirm-in .2s cubic-bezier(.2, .8, .2, 1); }
+.confirm[open]::backdrop { animation: confirm-backdrop .2s ease-out; }
+.confirm::backdrop { background: rgb(7 20 15 / 60%); backdrop-filter: blur(2px); }
+.confirm--closing { animation: confirm-out .14s ease-in forwards !important; }
+.confirm--closing::backdrop { opacity: 0; transition: opacity .14s; }
+.confirm__heading { display: flex; align-items: center; gap: 12px; }
+.confirm__icon {
+  display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 11px;
+  color: var(--accent, #4fb38a); background: color-mix(in srgb, var(--accent, #4fb38a) 16%, var(--surface));
+  font-size: 19px; font-weight: 800;
+}
+.confirm__icon--danger { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, var(--surface)); }
+.confirm__eyebrow { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .07em; }
+.confirm h2 { margin: 3px 0 0; color: var(--ink); font-size: 19px; }
+.confirm__message, .confirm__note { margin: 16px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.confirm__note { margin-top: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
+.confirm__subject { margin-top: 14px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; background: color-mix(in srgb, var(--ink) 4%, var(--surface)); }
+.confirm__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+.confirm__ok { padding: 9px 18px; border: 1px solid #3f9b78; border-radius: 8px; color: #fff; background: #3f9b78; font-weight: 700; cursor: pointer; transition: background .15s, transform .15s; }
+.confirm__ok:hover { background: #348264; }
+.confirm__ok--danger { border-color: #9c3d36; background: #9c3d36; }
+.confirm__ok--danger:hover { background: #7d302b; }
+.confirm__ok:active { transform: translateY(1px); }
+
+@keyframes confirm-in { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes confirm-out { to { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes confirm-backdrop { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm[open], .confirm[open]::backdrop, .confirm--closing { animation: none !important; }
+}

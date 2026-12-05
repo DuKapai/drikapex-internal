@@ -28,15 +28,6 @@ export type DocumentRecord = {
   document_categories: { name: string; code: string }[];
 };
 
-export type NotificationRecord = {
-  id: number;
-  title: string;
-  content: string;
-  priority: "LOW" | "NORMAL" | "HIGH" | "URGENT";
-  expires_at: string | null;
-  created_at: string;
-};
-
 export type ProfileRecord = {
   id: string;
   employee_id: number | null;
@@ -60,16 +51,6 @@ export type PersonalProfile = {
   username: string | null;
   status: ProfileRecord["status"];
   employee: Pick<EmployeeRecord, "employee_code" | "full_name" | "game_name" | "email" | "position"> | null;
-};
-
-export type AuditLogRecord = {
-  id: number;
-  action: string;
-  module: string | null;
-  target_type: string | null;
-  target_id: string | null;
-  description: string | null;
-  created_at: string;
 };
 
 export type AccountDeletionRequest = {
@@ -155,44 +136,6 @@ export async function loadDocuments(
       )
       .order("created_at", { ascending: false }),
   );
-}
-
-export async function loadNotifications(
-  userId: string,
-): Promise<
-  DataResult<{ notifications: NotificationRecord[]; readIds: string[] }>
-> {
-  const client = getSupabaseClient();
-  const [notifications, reads] = await Promise.all([
-    readQuery<NotificationRecord[]>(
-      client
-        .from("notifications")
-        .select("id,title,content,priority,expires_at,created_at")
-        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-        .order("created_at", { ascending: false }),
-    ),
-    readQuery<{ notification_id: number }[]>(
-      client
-        .from("notification_reads")
-        .select("notification_id")
-        .eq("user_id", userId),
-    ),
-  ]);
-
-  if (notifications.error) {
-    return { data: null, error: notifications.error };
-  }
-  if (reads.error) {
-    return { data: null, error: reads.error };
-  }
-
-  return {
-    data: {
-      notifications: notifications.data ?? [],
-      readIds: (reads.data ?? []).map((row) => String(row.notification_id)),
-    },
-    error: null,
-  };
 }
 
 export async function loadWorkspaceIdentity(
@@ -453,19 +396,6 @@ export async function savePersonalDisplayName(userId: string, displayName: strin
       .eq("id", userId)
       .select("id,display_name")
       .maybeSingle(),
-  );
-}
-
-export async function loadAuditLogs(
-): Promise<DataResult<AuditLogRecord[]>> {
-  const client = getSupabaseClient();
-  return readQuery(
-    client
-      .from("audit_logs")
-      .select(
-        "id,action,module,target_type,target_id,description,created_at",
-      )
-      .order("created_at", { ascending: false }),
   );
 }
 

@@ -20,7 +20,7 @@ export type MonthlyTaskFilters = {
   note: string;
 };
 
-function normalize(value: string): string {
+export function normalizeTaskSearch(value: string): string {
   return value.toLocaleLowerCase("vi").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").trim();
 }
 
@@ -33,7 +33,7 @@ export function matchesMonthlyTaskFilters(task: MonthlyTask, people: TaskPerson[
   if (task.source_assignee) names.push(task.source_assignee);
   const date = task.work_date ?? "";
   const formattedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.split("-").reverse().join("/") : date;
-  const matches = (value: string, query: string) => normalize(value).includes(normalize(query));
+  const matches = (value: string, query: string) => normalizeTaskSearch(value).includes(normalizeTaskSearch(query));
   const searchFields = {
     people: names.join(" "),
     task: [task.title, task.group_name, task.status, task.priority, task.note].join(" "),

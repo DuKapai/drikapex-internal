@@ -1,37 +1,30 @@
 "use client";
 
+import AuditLog from "@/components/audit-log";
+
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import DatePicker from "@/components/date-picker";
 import {
-  loadAuditLogs,
   loadDocuments,
   loadEmployees,
-  loadNotifications,
   loadProfiles,
-  type AuditLogRecord,
   type DataResult,
   type DocumentRecord,
   type EmployeeRecord,
-  type NotificationRecord,
   type ProfileRecord,
 } from "@/supabase/workspace-api";
 import { getSafeErrorMessage } from "@/supabase/errors";
 import {
   deleteDocumentRecord,
   deleteEmployeeRecord,
-  deleteNotificationRecord,
   loadDocumentCategories,
-  markNotificationRead,
   saveDocumentRecord,
   saveEmployeeRecord,
-  saveNotificationRecord,
 } from "@/supabase/records-api";
 
 export type WorkspaceModuleId =
   | "people"
   | "documents"
-  | "notifications"
   | "administration"
   | "audit";
 
@@ -55,11 +48,6 @@ const moduleInfo: Record<
     description:
       "Document metadata from the existing catalog. File upload and download require a configured Supabase Storage bucket and policies.",
     permission: "documents.view",
-  },
-  notifications: {
-    title: "Notifications",
-    description: "Internal updates and your personal read status.",
-    permission: "notifications.view",
   },
   administration: {
     title: "Accounts and access",
@@ -556,184 +544,6 @@ function DocumentModule({
   );
 }
 
-function isPriority(value: string): value is NotificationRecord["priority"] {
-  return ["LOW", "NORMAL", "HIGH", "URGENT"].includes(value);
-}
-
-function NotificationsModule({
-  userId,
-  permissions,
-}: {
-  userId: string;
-  permissions: string[];
-}) {
-  const { revision, refresh } = useRefresh();
-  const load = useCallback(
-    () => loadNotifications(userId),
-    [userId],
-  );
-  const { data, error, loading } = useQuery(revision, load);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const canCreate = useAccess(permissions, "notifications.create");
-  const canEdit = useAccess(permissions, "notifications.edit");
-  const canDelete = useAccess(permissions, "notifications.delete");
-
-  async function saveNotification(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setActionError(null);
-    setActionMessage(null);
-    const formData = new FormData(event.currentTarget);
-    const title = String(formData.get("title") ?? "").trim();
-    const content = String(formData.get("content") ?? "").trim();
-    const priority = String(formData.get("priority") ?? "NORMAL");
-    const expiresValue = String(formData.get("expires_at") ?? "");
-    if (!title || !content || !isPriority(priority)) {
-      setActionError("Enter a title, message, and valid priority.");
-      return;
-    }
-    const expiresDate = expiresValue ? new Date(expiresValue) : null;
-    if (expiresDate && Number.isNaN(expiresDate.getTime())) {
-      setActionError("Choose a valid notification expiry date.");
-      return;
-    }
-    const expiresAt = expiresDate?.toISOString() ?? null;
-    const values = {
-      title,
-      content,
-      priority,
-      expires_at: expiresAt,
-      updated_at: new Date().toISOString(),
-    };
-    setBusy(true);
-    try {
-      const result = await saveNotificationRecord(
-        editingId,
-        userId,
-        values,
-      );
-      if (result.error) {
-        setActionError(getSafeErrorMessage(result.error));
-        return;
-      }
-      if (!result.data) {
-        setActionError("No notification was changed. Check your access and try again.");
-        return;
-      }
-      setEditingId(null);
-      setActionMessage(editingId ? "Notification updated." : "Notification published.");
-      refresh();
-    } catch (cause) {
-      setActionError(getSafeErrorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function markAsRead(notificationId: number) {
-    setActionError(null);
-    setActionMessage(null);
-    setBusy(true);
-    try {
-      const { error: readError } = await markNotificationRead(
-        notificationId,
-        userId,
-      );
-      if (readError) {
-        setActionError(getSafeErrorMessage(readError));
-        return;
-      }
-      setActionMessage("Notification marked as read.");
-      refresh();
-    } catch (cause) {
-      setActionError(getSafeErrorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deleteNotification(notification: NotificationRecord) {
-    if (
-      !window.confirm(
-        `Delete notification ${notification.title}? This cannot be undone.`,
-      )
-    ) {
-      return;
-    }
-    setActionError(null);
-    setActionMessage(null);
-    setBusy(true);
-    try {
-      const { data, error: deleteError } = await deleteNotificationRecord(
-        notification.id,
-      );
-      if (deleteError) {
-        setActionError(getSafeErrorMessage(deleteError));
-        return;
-      }
-      if (!data) {
-        setActionError("No notification was deleted. Check your access and try again.");
-        return;
-      }
-      setActionMessage("Notification deleted.");
-      refresh();
-    } catch (cause) {
-      setActionError(getSafeErrorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <>
-      <ModuleHeader count={data?.notifications.length ?? null} onRefresh={refresh} refreshing={loading} view="notifications" />
-      {(canCreate || (canEdit && editingId !== null)) && (
-        <form className="data-form" key={editingId ?? "new"} onSubmit={saveNotification}>
-          <h3>{editingId ? "Edit notification" : "Publish a notification"}</h3>
-          <div className="data-form__grid">
-            <label>Title<input defaultValue={data?.notifications.find((item) => item.id === editingId)?.title ?? ""} maxLength={255} name="title" required /></label>
-            <label>Priority<select defaultValue={data?.notifications.find((item) => item.id === editingId)?.priority ?? "NORMAL"} name="priority"><option value="LOW">Low</option><option value="NORMAL">Normal</option><option value="HIGH">High</option><option value="URGENT">Urgent</option></select></label>
-            <label className="data-form__wide">Message<textarea defaultValue={data?.notifications.find((item) => item.id === editingId)?.content ?? ""} name="content" required rows={3} /></label>
-            <div className="data-form__date-field"><span>Expires at</span><DatePicker label="Thời gian hết hạn" kind="datetime-local" defaultValue={data?.notifications.find((item) => item.id === editingId)?.expires_at?.slice(0, 16) ?? ""} name="expires_at" /></div>
-          </div>
-          <div className="data-form__actions">
-            <button className="button button--primary" disabled={busy} type="submit">{busy ? "Saving…" : editingId ? "Save changes" : "Publish notification"}</button>
-            {editingId && <button className="button button--secondary" onClick={() => setEditingId(null)} type="button">Cancel</button>}
-          </div>
-        </form>
-      )}
-      {actionError && <p className="inline-message" role="alert">{actionError}</p>}
-      {actionMessage && <p className="success-message" role="status">{actionMessage}</p>}
-      <QueryMessage loading={loading} error={error} empty={!data?.notifications.length} />
-      {!!data?.notifications.length && (
-        <div className="notification-list">
-          {data.notifications.map((notification) => {
-            const read = data.readIds.includes(String(notification.id));
-            const editing = editingId === notification.id;
-            return (
-              <article className={`notification-card${read ? "" : " notification-card--unread"}`} key={notification.id}>
-                <div className="notification-card__header">
-                  <div><span className={`record-status record-status--${notification.priority.toLowerCase()}`}>{notification.priority}</span><h3>{notification.title}</h3></div>
-                  <time dateTime={notification.created_at}>{new Date(notification.created_at).toLocaleDateString()}</time>
-                </div>
-                <p>{notification.content}</p>
-                <div className="data-table__actions">
-                  {!read && <button className="text-button" disabled={busy} onClick={() => void markAsRead(notification.id)} type="button">Mark as read</button>}
-                  {canEdit && <button className="text-button" onClick={() => setEditingId(editing ? null : notification.id)} type="button">{editing ? "Stop editing" : "Edit"}</button>}
-                  {canDelete && <button className="text-button text-button--danger" disabled={busy} onClick={() => void deleteNotification(notification)} type="button">Delete</button>}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-      <p className="module-footnote">Read status is saved per authenticated user in notification_reads.</p>
-    </>
-  );
-}
-
 function AdministrationModule({ permissions }: { permissions: string[] }) {
   const { revision, refresh } = useRefresh();
   const load = useCallback(() => loadProfiles(), []);
@@ -768,61 +578,6 @@ function AdministrationModule({ permissions }: { permissions: string[] }) {
   );
 }
 
-function AuditModule() {
-  const { revision, refresh } = useRefresh();
-  const load = useCallback(() => loadAuditLogs(), []);
-  const { data: entries, error, loading } = useQuery(revision, load);
-  return (
-    <>
-      <ModuleHeader
-        count={entries?.length ?? null}
-        onRefresh={refresh}
-        refreshing={loading}
-        view="audit"
-      />
-      <QueryMessage loading={loading} error={error} empty={!entries?.length} />
-      {!!entries?.length && (
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Action</th>
-                <th>Module</th>
-                <th>Target</th>
-                <th>Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry: AuditLogRecord) => (
-                <tr key={entry.id}>
-                  <td>
-                    <time dateTime={entry.created_at}>
-                      {new Date(entry.created_at).toLocaleString()}
-                    </time>
-                  </td>
-                  <td>{entry.action}</td>
-                  <td>{entry.module ?? "—"}</td>
-                  <td>
-                    {entry.target_type
-                      ? `${entry.target_type}${entry.target_id ? ` #${entry.target_id}` : ""}`
-                      : "—"}
-                  </td>
-                  <td>{entry.description ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <p className="module-footnote">
-        This view does not create audit records. Do not write trusted audit
-        events from the browser client.
-      </p>
-    </>
-  );
-}
-
 export default function WorkspaceModule({ view, userId, permissions }: Props) {
   const requiredPermission = moduleInfo[view].permission;
   if (!permissions.includes(requiredPermission)) {
@@ -843,9 +598,8 @@ export default function WorkspaceModule({ view, userId, permissions }: Props) {
     <section className="module-page">
       {view === "people" && <EmployeeModule permissions={permissions} />}
       {view === "documents" && <DocumentModule userId={userId} permissions={permissions} />}
-      {view === "notifications" && <NotificationsModule userId={userId} permissions={permissions} />}
       {view === "administration" && <AdministrationModule permissions={permissions} />}
-      {view === "audit" && <AuditModule />}
+      {view === "audit" && <AuditLog />}
     </section>
   );
 }

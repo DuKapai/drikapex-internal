@@ -1,5 +1,7 @@
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { getSupabaseClient } from "@/supabase/client";
+import { logAuthEvent } from "@/supabase/audit-api";
+import { describeDevice } from "@/lib/device-info";
 
 export function getAuthenticatedUser() {
   return getSupabaseClient().auth.getUser();
@@ -22,7 +24,9 @@ export function signInWithPassword(email: string, password: string) {
   return getSupabaseClient().auth.signInWithPassword({ email, password });
 }
 
-export function signOut() {
+export async function signOut() {
+  // Record the logout while the session is still valid.
+  await logAuthEvent("LOGOUT", await describeDevice());
   return getSupabaseClient().auth.signOut();
 }
 

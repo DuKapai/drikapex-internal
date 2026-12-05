@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   deleteMonthlyTask, loadMonthlyTasks, loadMonthlyTaskLock, loadTaskPeople, saveMonthlyTask, saveMonthlyTaskAssignees, setMonthlyTaskLock, updateMonthlyTaskField,
   type MonthlyTask, type MonthlyTaskField, type MonthlyTaskInput, type MonthlyTaskLockStatus, type TaskPerson,
@@ -8,10 +8,14 @@ import {
 import { isCompletedMonthlyTask, isOutsideReportMonth, matchesMonthlyTaskFilters, type MonthlyTaskFilters } from "@/lib/monthly-tasks";
 import { canSaveMonthlyTaskAssignees, toggleMonthlyTaskAssignee } from "@/lib/monthly-task-assignees";
 import { groupMonthlyTasks, normalizeTaskGroup, suggestedTaskGroups } from "@/lib/monthly-task-groups";
+import { loadMonthlyPricedLinks, loadPricedTasks, setMonthlyPriced } from "@/supabase/priced-tasks-api";
+import { pricedTaskCode, similarPricedTasks } from "@/lib/priced-task-filters";
+import { confirmAction } from "@/components/confirm-dialog";
 import { useWorkspacePresence } from "@/components/workspace-presence";
 import DatePicker from "@/components/date-picker";
 import MonthlyGroupPicker from "@/components/monthly-group-picker";
 import MonthlyReportNotes from "@/components/monthly-report-notes";
+import type { TaskFocus } from "@/components/notifications";
 import "./monthly-tasks.css";
 
 const statuses = ["Chưa bắt đầu", "Đang thực hiện", "Đã hoàn thành", "Cần làm lại", "Tạm hoãn"];
@@ -28,8 +32,11 @@ function emptyDraft(userId: string, group = suggestedTaskGroups[0]): Draft {
   return { title: "", group, priority: "", assigneeIds: [userId], status: "Đang thực hiện", date: "", note: "" };
 }
 
-export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: { userId: string; manager: boolean; owner: boolean; onDirtyChange: (dirty: boolean) => void }) {
+export default function MonthlyTasks({ userId, manager, owner, onDirtyChange, focus }: { userId: string; manager: boolean; owner: boolean; onDirtyChange: (dirty: boolean) => void; focus?: TaskFocus | null }) {
   const presence = useWorkspacePresence();
+  const [spotlightId, setSpotlightId] = useState<number | null>(null);
+  const handledFocus = useRef(0);
+  const spotlightTimer = useRef<number | undefined>(undefined);
   const [month, setMonth] = useState(currentMonth);
   const [tasks, setTasks] = useState<MonthlyTask[]>([]);
   const [people, setPeople] = useState<TaskPerson[]>([]);
@@ -38,6 +45,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
   const [loadError, setLoadError] = useState("");
   const [rosterError, setRosterError] = useState("");
   const [teamAssignmentsAvailable, setTeamAssignmentsAvailable] = useState(true);
+  const [rolloverAvailable, setRolloverAvailable] = useState(true);
   const [lockState, setLockState] = useState<{ month: string; status: MonthlyTaskLockStatus } | null>(null);
   const [lockError, setLockError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -50,18 +58,94 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
   const [deleteTarget, setDeleteTarget] = useState<MonthlyTask | null>(null);
   const [cellEdits, setCellEdits] = useState<Record<string, CellEdit>>({});
   const [teamEdits, setTeamEdits] = useState<Record<number, string[]>>({});
+  const [detailTaskId, setDetailTaskId] = useState<number | null>(null);
   const editsRef = useRef<Record<string, CellEdit>>({});
   const pendingRef = useRef(false);
   const lockSequence = useRef(0);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const newTaskRef = useRef<HTMLFormElement>(null);
   const [syncError, setSyncError] = useState("");
+  const [pricedLinks, setPricedLinks] = useState<{ monthlyId: number; pricedId: number }[] | null>(null);
+  const [pricedError, setPricedError] = useState("");
+  const pricedSequence = useRef(0);
+  const taskIds = tasks.map((task) => task.id).join(",");
   const loadSequence = useRef(0);
   const draftDirty = showDraft && !!(draft.title || draft.note || draft.date || draft.priority || draft.group !== draftInitialGroup ||
     draft.assigneeIds.length !== 1 || draft.assigneeIds[0] !== userId || draft.status !== "Đang thực hiện");
   const dirty = Object.keys(cellEdits).length > 0 || Object.keys(teamEdits).length > 0 || draftDirty || saving || notesDirty;
   const lockStatus = lockState?.month === month ? lockState.status : null;
   const readOnly = !lockStatus || lockStatus.locked;
+
+  useEffect(() => {
+    if (!focus || handledFocus.current === focus.nonce) return;
+    if (month !== focus.month) {
+      const timer = window.setTimeout(() => { setMonth(focus.month); setFilters(emptyFilters); }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (!tasks.some((task) => task.id === focus.taskId)) return;
+    handledFocus.current = focus.nonce;
+    const frame = window.requestAnimationFrame(() => {
+      setFilters(emptyFilters);
+      document.getElementById(`monthly-task-${focus.taskId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      setSpotlightId(focus.taskId);
+      window.clearTimeout(spotlightTimer.current);
+      spotlightTimer.current = window.setTimeout(() => setSpotlightId(null), 2200);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focus, month, tasks]);
+
+  useEffect(() => () => window.clearTimeout(spotlightTimer.current), []);
+
+  useEffect(() => {
+    let active = true;
+    const ids = taskIds ? taskIds.split(",").map(Number) : [];
+    const refreshPriced = () => {
+      if (pendingRef.current) return;
+      const sequence = ++pricedSequence.current;
+      void loadMonthlyPricedLinks(ids).then((result) => {
+        if (active && sequence === pricedSequence.current && !pendingRef.current) { setPricedLinks(result); setPricedError(""); }
+      }).catch((cause: unknown) => {
+        if (active && sequence === pricedSequence.current) {
+          setPricedLinks(null);
+          setPricedError(cause instanceof Error ? cause.message : "Không thể tải trạng thái task trả phí.");
+        }
+      });
+    };
+    refreshPriced();
+    const timer = window.setInterval(refreshPriced, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [taskIds]);
+
+  async function changePriced(task: MonthlyTask, enabled: boolean) {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    pricedSequence.current++;
+    setSaving(true);
+    setError("");
+    try {
+      if (enabled) {
+        const existing = await loadPricedTasks();
+        const similar = similarPricedTasks(task.title, existing.rows, null);
+        if (!await confirmAction({
+          title: "Chuyển sang định giá?", subject: task.title, confirmLabel: "Chuyển định giá",
+          message: "Task sẽ được định giá riêng trong Nhiệm vụ định giá và mọi người sẽ thấy ghi chú này.",
+          notes: similar.length ? [`Có thể trùng: ${similar.map((row) => `${pricedTaskCode(row.id)} · ${row.title}`).join("; ")}.`] : undefined,
+        })) return;
+      } else if (!await confirmAction({
+        title: "Hủy định giá?", subject: task.title, confirmLabel: "Hủy định giá", cancelLabel: "Giữ nguyên", tone: "danger",
+        message: "Task sẽ chỉ còn là công việc tháng và biến mất khỏi Nhiệm vụ định giá.",
+      })) return;
+      await setMonthlyPriced(task.id, enabled);
+      setPricedLinks(null);
+      const links = await loadMonthlyPricedLinks(taskIds ? taskIds.split(",").map(Number) : []);
+      setPricedLinks(links);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Không thể thay đổi task trả phí.");
+    } finally {
+      pendingRef.current = false;
+      setSaving(false);
+    }
+  }
 
   useEffect(() => {
     if (showDraft) newTaskRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -110,6 +194,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
       if (sequence === loadSequence.current) {
         setTasks(taskResult.rows);
         setTeamAssignmentsAvailable(taskResult.teamAssignmentsAvailable);
+        setRolloverAvailable(taskResult.rolloverAvailable);
         setLoadError("");
       }
       try {
@@ -141,6 +226,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
         if (active && !pendingRef.current && !Object.keys(editsRef.current).length) {
           setTasks(result.rows);
           setTeamAssignmentsAvailable(result.teamAssignmentsAvailable);
+          setRolloverAvailable(result.rolloverAvailable);
           setSyncError("");
         }
       }).catch(() => {
@@ -248,6 +334,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
       if (sequence === sequenceRef.current) {
         setTasks(result.rows);
         setTeamAssignmentsAvailable(result.teamAssignmentsAvailable);
+        setRolloverAvailable(result.rolloverAvailable);
         setLoadError("");
         setLoading(false);
       }
@@ -294,6 +381,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
     setDraft(emptyDraft(userId));
     setDraftLocation(null);
     setShowDraft(false);
+    setDetailTaskId(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -386,7 +474,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
   const filteredTasks = tasks.filter((task) => matchesMonthlyTaskFilters(task, people, filters));
   const filteredIds = new Set(filteredTasks.map((task) => task.id));
   const visible = tasks.filter((task) => filteredIds.has(task.id) ||
-    Object.keys(cellEdits).some((key) => key.startsWith(`${task.id}:`)) || !!teamEdits[task.id]);
+    Object.keys(cellEdits).some((key) => key.startsWith(`${task.id}:`)) || !!teamEdits[task.id] || task.id === detailTaskId);
   const activeFilters = [filters.search, filters.title, filters.status, filters.priority, filters.assignee, filters.date, filters.note].filter(Boolean).length;
   const statusOptions = Array.from(new Set([...statuses, ...tasks.flatMap((task) => task.status && !isCompletedMonthlyTask(task.status) ? [task.status] : [])]));
   const priorityOptions = Array.from(new Set(["1", "2", "3", ...tasks.flatMap((task) => task.priority ? [task.priority] : [])]));
@@ -400,6 +488,15 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
     setDraftLocation(newGroup ? "__new__" : group);
     setShowDraft(true);
     setError("");
+  }
+
+  function toggleTaskDetails(id: number) {
+    if (pendingRef.current || Object.keys(editsRef.current).length || Object.keys(teamEdits).length) {
+      setError("Hãy lưu hoặc hủy thay đổi trong chi tiết công việc trước khi đóng hoặc mở công việc khác.");
+      return;
+    }
+    setError("");
+    setDetailTaskId((current) => current === id ? null : id);
   }
 
   const draftForm = showDraft && (
@@ -491,13 +588,15 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
       </header>
       {error && <p className="inline-message" role="alert">{error}</p>}
       {syncError && <p className="inline-message" role="alert">{syncError}</p>}
-      {(presence.error || !teamAssignmentsAvailable || rosterError || lockError) && <div className="inline-message" role="status">
+      {(presence.error || !teamAssignmentsAvailable || !rolloverAvailable || rosterError || lockError || pricedError) && <div className="inline-message" role="status">
         <strong>Một số chức năng chưa sẵn sàng:</strong>
         <ul>
           {presence.error && <li>Trạng thái trực tuyến: {presence.error}</li>}
           {!teamAssignmentsAvailable && <li>Phân công nhóm chưa được cài đặt; dữ liệu cũ vẫn hiển thị.</li>}
+          {!rolloverAvailable && <li>Chức năng chuyển công việc sang tháng mới chưa được cài đặt.</li>}
           {rosterError && <li>Danh sách nhân sự: {rosterError}</li>}
           {lockError && <li>Không kiểm tra được khóa tháng: {lockError} Tạm thời chỉ xem để tránh sửa nhầm.</li>}
+          {pricedError && <li>Task trả phí: {pricedError}</li>}
         </ul>
       </div>}
       {lockStatus?.locked && <p className="inline-message" role="status">Tháng này đã khóa. Chỉ xem cho đến khi Owner mở khóa.</p>}
@@ -512,6 +611,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
         <span>{presence.available ? `${people.filter((person) => presence.onlineMembers.some((online) => online.user_id === person.id)).length} nhân sự trực tuyến` : "Trạng thái trực tuyến chưa xác định"}</span>
         <span aria-live="polite">{saving ? "Đang lưu..." : dirty ? "Có thay đổi chưa lưu" : "Tự cập nhật mỗi 10 giây"}</span>
       </div>
+      <section className="monthly__results-section" aria-label="Kết quả thực hiện công việc">
       <div className="monthly__section-heading">
         <h2><span>I</span> KẾT QUẢ THỰC HIỆN CÔNG VIỆC</h2>
         <div className="monthly__progress">
@@ -563,9 +663,38 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
         <div className="monthly__group-heading"><span className="monthly__group-number">{groupIndex + 1}</span><h3>{group.name}</h3>
           <span>{group.tasks.filter((task) => isCompletedMonthlyTask(task.status)).length}/{group.tasks.length} xong</span></div>
         <div className="monthly__task-list">
-          {group.tasks.map((task, index) => <article className="monthly__task" key={task.id}>
+          <div className="monthly__table-wrap"><table className="monthly__table">
+            <thead><tr><th scope="col">STT</th><th scope="col">Công việc</th><th scope="col">Trạng thái</th>
+              <th scope="col">Ưu tiên</th><th scope="col">Người phụ trách</th><th scope="col">Ngày làm</th><th scope="col">Chi tiết</th></tr></thead>
+            <tbody>{group.tasks.map((task, index) => {
+              const names = task.assignee_ids.map((id) => {
+                const person = people.find((item) => item.id === id);
+                return person?.display_name || person?.username || (id === task.assignee_id ? task.source_assignee : null) || "Chưa đối chiếu";
+              });
+              const expanded = detailTaskId === task.id;
+              return <Fragment key={task.id}><tr id={`monthly-task-${task.id}`} className={`monthly__table-row${spotlightId === task.id ? " monthly__table-row--spotlight" : ""}`}>
+                <td data-label="STT">{index + 1}</td>
+                <td data-label="Công việc"><strong>{task.title}</strong>
+                  {task.carried_from_month && <small className="monthly__warning">Chuyển từ {task.carried_from_month.slice(5, 7)}/{task.carried_from_month.slice(0, 4)}</small>}
+                  {pricedLinks?.filter((link) => link.monthlyId === task.id).map((link) => <small key={link.pricedId}> {pricedTaskCode(link.pricedId)} · định giá riêng</small>)}</td>
+                <td data-label="Trạng thái"><span className={isCompletedMonthlyTask(task.status) ? "monthly__status-badge monthly__status-badge--done" : "monthly__status-badge"}>{task.status || "Chưa chọn"}</span></td>
+                <td data-label="Ưu tiên">{task.priority || "—"}</td>
+                <td data-label="Người phụ trách">{names.join(", ") || task.source_assignee || "Chưa đối chiếu"}</td>
+                <td data-label="Ngày làm">{task.work_date ? `${task.work_date.slice(8, 10)}/${task.work_date.slice(5, 7)}/${task.work_date.slice(0, 4)}` : "—"}</td>
+                <td data-label="Chi tiết"><button type="button" className="monthly__detail-toggle" aria-expanded={expanded}
+                  aria-controls={expanded ? `monthly-detail-${task.id}` : undefined}
+                  aria-label={`${expanded ? "Đóng" : "Mở"} chi tiết công việc ${task.id}`}
+                  onClick={() => toggleTaskDetails(task.id)}>{expanded ? "Đóng" : readOnly ? "Xem" : "Xem / sửa"}</button></td>
+              </tr>
+              {expanded && <tr className="monthly__detail-row" id={`monthly-detail-${task.id}`}><td colSpan={7}>
+              <div className="monthly__task monthly__task--detail">
             <span className="monthly__task-number">{index + 1}</span>
             <div className="monthly__task-fields">
+              <strong>Chi tiết công việc</strong>
+              {error && <p className="inline-message" role="alert">{error}</p>}
+              {task.carried_from_month && <small className="monthly__warning">
+                Việc chuyển từ tháng {task.carried_from_month.slice(5, 7)}/{task.carried_from_month.slice(0, 4)}
+              </small>}
               <div className="monthly__task-main">
                 <textarea aria-label={`Công việc ${task.id}`} maxLength={2000} disabled={saving || readOnly}
                   value={cellEdits[`${task.id}:title`]?.value ?? task.title}
@@ -586,6 +715,14 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
                 options={groupOptions} disabled={saving || readOnly}
                 onChange={(value) => setCellEdit(task, "group_name", value)}
                 onSelect={(value) => void saveCell(task, "group_name", value)} />
+              {pricedLinks?.some((link) => link.monthlyId === task.id) &&
+                <p className="monthly__priced-note" role="note"><span aria-hidden="true">💰</span> Task này được định giá riêng ({pricedLinks.filter((link) => link.monthlyId === task.id).map((link) => pricedTaskCode(link.pricedId)).join(", ")}) trong Nhiệm vụ định giá.</p>}
+              {owner && (() => {
+                const priced = pricedLinks?.some((link) => link.monthlyId === task.id) ?? false;
+                return <button type="button" className={priced ? "monthly__priced-btn monthly__priced-btn--cancel" : "monthly__priced-btn"}
+                  disabled={saving || readOnly || pricedLinks === null}
+                  onClick={() => void changePriced(task, !priced)}>{priced ? "Hủy định giá" : "Chuyển định giá"}</button>;
+              })()}
               <div className="monthly__task-details">
                 <label><span>Ưu tiên</span><select aria-label={`Ưu tiên ${task.id}`} value={cellEdits[`${task.id}:priority`]?.value ?? task.priority ?? ""} disabled={saving || readOnly}
                   onChange={(e) => void saveCell(task, "priority", e.target.value)}>
@@ -637,8 +774,12 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
                   onClick={() => void saveCell(task, field, cellEdits[`${task.id}:${field}`].value)}>{field === "group_name" ? "Lưu nhóm" : `Lưu lại ${field === "title" ? "công việc" : field === "note" ? "ghi chú" : "ô"}`}</button>)}
                 <button type="button" data-cancel-edits disabled={saving} onPointerDown={(event) => event.preventDefault()} onClick={() => cancelTaskEdits(task)}>Hủy sửa</button>
               </div>}
+              <button type="button" className="monthly__detail-toggle monthly__detail-close" disabled={saving}
+                onClick={() => toggleTaskDetails(task.id)}>Đóng chi tiết</button>
             </div>
-          </article>)}
+          </div></td></tr>}
+          </Fragment>;
+          })}</tbody></table></div>
           {draftLocation === group.name && draftForm}
           {!showDraft && <button className="monthly__add" type="button" onClick={() => openDraft(group.name)} disabled={readOnly || saving || !teamAssignmentsAvailable}>＋ Thêm việc vào nhóm này</button>}
         </div>
@@ -660,6 +801,7 @@ export default function MonthlyTasks({ userId, manager, owner, onDirtyChange }: 
           </button>
         </div>
       )}
+      </section>
       </>}
       <MonthlyReportNotes key={month} month={month} readOnly={readOnly || saving} onDirtyChange={setNotesDirty} />
       <dialog ref={deleteDialogRef} className="monthly__dialog" aria-labelledby="monthly-delete-title" aria-describedby="monthly-delete-description" onClose={() => setDeleteTarget(null)}>
